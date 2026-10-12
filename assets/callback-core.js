@@ -4,6 +4,10 @@
 //   ?request_token=…&action=login&status=success   (from Kite)
 //   &state=…&bot=…&port=…                           (our redirect_params, see app/src/kite/login.ts)
 //
+// Kite also comes back here after the owner executes a basket (Q35), with a request_token of
+// its own but none of our redirect_params. That return is only acknowledged: its token is never
+// shown or handed to the bot (the bot is already logged in for the day).
+//
 // The page then tries two hand-offs to the bot running on the owner's PC (spec §6.2/6.3):
 //   1. local:    fetch http://127.0.0.1:<port>/kite/callback (works only on that PC)
 //   2. telegram: t.me/<bot>?start=<request_token> (works anywhere Telegram is installed)
@@ -25,17 +29,47 @@ const STATE_RE = /^[A-Za-z0-9_-]{8,64}$/;
  *   botUsername: string | undefined,
  *   manualCommand: string,
  * }} HandoffPlan
- * @typedef {ErrorPlan | HandoffPlan} CallbackPlan
+ * @typedef {{ kind: "basket", executed: boolean }} BasketPlan
+ * @typedef {ErrorPlan | HandoffPlan | BasketPlan} CallbackPlan
  */
+
+/** A basket sent from this browser this recently makes a return that says "login" a basket one. */
+export const BASKET_RECENT_MS = 30 * 60_000;
+
+/**
+ * A login carries our redirect_params (state, bot), or says action=login; a basket return
+ * carries neither. basket.html notes when it sent a basket (`basketAt`), so a return that says
+ * "login" but has none of our parameters right after a basket counts as the basket.
+ * @param {URLSearchParams} params
+ * @param {number | undefined} basketAt
+ * @param {number} now
+ */
+function isLoginReturn(params, basketAt, now) {
+  if (params.has("state") || params.has("bot")) return true;
+  const recentBasket =
+    basketAt !== undefined && now - basketAt >= 0 && now - basketAt < BASKET_RECENT_MS;
+  return params.get("action") === "login" && !recentBasket;
+}
 
 /**
  * Decides what the callback page should do for a given query string.
  * @param {string} search  location.search, e.g. "?request_token=…&status=success"
+ * @param {number} [basketAt]  when basket.html in this browser last sent a basket (ms)
+ * @param {number} [now]
  * @returns {CallbackPlan}
  */
-export function planCallback(search) {
+export function planCallback(search, basketAt = undefined, now = Date.now()) {
   const params = new URLSearchParams(search);
   const token = params.get("request_token") ?? "";
+  if (!isLoginReturn(params, basketAt, now)) {
+    const recentBasket =
+      basketAt !== undefined && now - basketAt >= 0 && now - basketAt < BASKET_RECENT_MS;
+    const basketMarked = [params.get("type"), params.get("action")].includes("basket");
+    const executed = params.get("status") === "success" && token !== "";
+    // An Execute return (success with a token); or, for anything else, only with a sign of a
+    // basket, so a cancelled login still reads as a login.
+    if (executed || recentBasket || basketMarked) return { kind: "basket", executed };
+  }
 
   if (params.get("status") !== "success" || token === "") {
     return {

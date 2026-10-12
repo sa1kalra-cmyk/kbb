@@ -72,6 +72,12 @@ function submitToKite(/** @type {import("./basket-core.js").BasketPayload} */ pa
     form.append(input);
   }
   document.body.append(form);
+  // callback.html (same site) reads this when Kite comes back after Execute (Q35).
+  try {
+    window.localStorage.setItem("kbb:basket-at", String(Date.now()));
+  } catch {
+    // private mode: callback.html then goes by Kite's parameters alone
+  }
   form.submit();
 }
 

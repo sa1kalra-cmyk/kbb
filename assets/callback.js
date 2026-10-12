@@ -1,6 +1,18 @@
 // DOM glue for callback.html. The decisions live in callback-core.js.
 import { describeLocalResult, planCallback } from "./callback-core.js";
 
+/** Set by basket.html when it sends a basket to Kite (same site, so the same storage). */
+const BASKET_AT_KEY = "kbb:basket-at";
+
+function basketSentAt() {
+  try {
+    const at = Number(window.localStorage.getItem(BASKET_AT_KEY));
+    return Number.isFinite(at) && at > 0 ? at : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const LOCAL_TIMEOUT_MS = 4000;
 
 /** @param {string} id */
@@ -47,9 +59,26 @@ async function copyManualCommand() {
 }
 
 async function main() {
-  const plan = planCallback(window.location.search);
+  const plan = planCallback(window.location.search, basketSentAt());
   // Don't leave the one-time token in the address bar or history.
   window.history.replaceState(null, "", window.location.pathname);
+
+  // Back from executing a basket (Q35): nothing to hand to the bot.
+  if (plan.kind === "basket") {
+    el("title").textContent = "Kite basket";
+    setStatus(
+      plan.executed
+        ? "✅ Done in Kite. Nothing to do here: you can close this tab. The bot reads today's orders after the market closes."
+        : "Kite didn't complete the basket, so nothing was ordered. To buy today, open the basket link from Telegram again.",
+      plan.executed ? "ok" : "info",
+    );
+    try {
+      window.localStorage.removeItem(BASKET_AT_KEY);
+    } catch {
+      // private mode: nothing was stored
+    }
+    return;
+  }
 
   if (plan.kind === "error") {
     setStatus(plan.message, "error");
