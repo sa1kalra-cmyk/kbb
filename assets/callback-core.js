@@ -6,7 +6,10 @@
 //
 // Kite also comes back here after the owner executes a basket (Q35), with a request_token of
 // its own but none of our redirect_params. That return is only acknowledged: its token is never
-// shown or handed to the bot (the bot is already logged in for the day).
+// shown or handed to the bot (the bot is already logged in for the day). Kite's docs don't say
+// what else it sends back (after Finish, 2026-12: not status=success with a token, Q39), so the
+// page never says the basket failed: it shows what came back (never the token) and points to
+// Kite's Orders tab.
 //
 // The page then tries two hand-offs to the bot running on the owner's PC (spec §6.2/6.3):
 //   1. local:    fetch http://127.0.0.1:<port>/kite/callback (works only on that PC)
@@ -29,7 +32,7 @@ const STATE_RE = /^[A-Za-z0-9_-]{8,64}$/;
  *   botUsername: string | undefined,
  *   manualCommand: string,
  * }} HandoffPlan
- * @typedef {{ kind: "basket", executed: boolean }} BasketPlan
+ * @typedef {{ kind: "basket", executed: boolean, reply: string }} BasketPlan
  * @typedef {ErrorPlan | HandoffPlan | BasketPlan} CallbackPlan
  */
 
@@ -65,10 +68,12 @@ export function planCallback(search, basketAt = undefined, now = Date.now()) {
     const recentBasket =
       basketAt !== undefined && now - basketAt >= 0 && now - basketAt < BASKET_RECENT_MS;
     const basketMarked = [params.get("type"), params.get("action")].includes("basket");
-    const executed = params.get("status") === "success" && token !== "";
+    const success = params.get("status") === "success";
     // An Execute return (success with a token); or, for anything else, only with a sign of a
-    // basket, so a cancelled login still reads as a login.
-    if (executed || recentBasket || basketMarked) return { kind: "basket", executed };
+    // basket, so a cancelled login still reads as a login. Once it's a basket, success is enough.
+    if ((success && token !== "") || recentBasket || basketMarked) {
+      return { kind: "basket", executed: success, reply: describeKiteReply(params) };
+    }
   }
 
   if (params.get("status") !== "success" || token === "") {
@@ -107,6 +112,36 @@ export function planCallback(search, basketAt = undefined, now = Date.now()) {
     botUsername,
     manualCommand: `/token ${token}`,
   };
+}
+
+const REPLY_KEYS = ["status", "action", "type"];
+const REPLY_VALUE_RE = /^[A-Za-z0-9_-]{1,24}$/;
+const REPLY_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const TOKEN_KEYS = ["request_token", "request_key"];
+const MAX_OTHER_NAMES = 6;
+
+/**
+ * What Kite's return carried, for the page to show: status, action and type with their values,
+ * whether there was a token (never the token itself) and the names only of anything else.
+ * @param {URLSearchParams} params
+ */
+export function describeKiteReply(params) {
+  /** @type {string[]} */
+  const parts = [];
+  for (const key of REPLY_KEYS) {
+    const value = params.get(key);
+    if (value === null) continue;
+    parts.push(`${key}=${REPLY_VALUE_RE.test(value) ? value : "?"}`);
+  }
+  const tokenKey = TOKEN_KEYS.find((key) => (params.get(key) ?? "") !== "");
+  parts.push(tokenKey ? `a token (${tokenKey})` : "no token");
+  const others = [...new Set(params.keys())].filter(
+    (key) => !REPLY_KEYS.includes(key) && !TOKEN_KEYS.includes(key),
+  );
+  const names = others.filter((key) => REPLY_NAME_RE.test(key)).slice(0, MAX_OTHER_NAMES);
+  if (names.length > 0) parts.push(`also ${names.join(", ")}`);
+  if (others.length > names.length) parts.push(`${others.length - names.length} more`);
+  return `Kite sent back: ${parts.join(", ")}.`;
 }
 
 /**

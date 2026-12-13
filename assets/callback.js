@@ -63,15 +63,19 @@ async function main() {
   // Don't leave the one-time token in the address bar or history.
   window.history.replaceState(null, "", window.location.pathname);
 
-  // Back from executing a basket (Q35): nothing to hand to the bot.
+  // Back from executing a basket (Q35): nothing to hand to the bot. Kite's return doesn't say
+  // for sure whether the orders went in (Q39), so without a success it points to Kite's Orders tab.
   if (plan.kind === "basket") {
     el("title").textContent = "Kite basket";
     setStatus(
       plan.executed
         ? "✅ Done in Kite. Nothing to do here: you can close this tab. The bot reads today's orders after the market closes."
-        : "Kite didn't complete the basket, so nothing was ordered. To buy today, open the basket link from Telegram again.",
+        : "Back from Kite. If you tapped Execute, your orders are in Kite's Orders tab and the bot reads them after the market closes. If you didn't, open the basket link from Telegram again.",
       plan.executed ? "ok" : "info",
     );
+    const reply = el("kite-reply");
+    reply.textContent = plan.reply;
+    reply.hidden = false;
     try {
       window.localStorage.removeItem(BASKET_AT_KEY);
     } catch {
